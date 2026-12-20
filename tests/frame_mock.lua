@@ -72,7 +72,7 @@ return function()
         function frame:GetScript(event) return self.scripts[event] end
         function frame:SetMaxLetters(limit) self.maxLetters = limit end
         function frame:SetFocus() self.focused = true end
-        function frame:HighlightText() self.highlighted = true end
+        function frame:HighlightText(first, last) self.highlighted = not (first == 0 and last == 0) end
         function frame:SetAttribute(key, value)
             assert.is_false(self.combatLocked or false, 'protected attribute mutation in combat')
             self.attributes = self.attributes or {}

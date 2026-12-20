@@ -2263,6 +2263,7 @@ end
 function RLHelper:ImportSettings(text)
     local imported, message = RLHelperSettingsTransfer.Decode(text)
     if not imported then return false, message end
+    self:CommitPendingSetting()
     RLHelperSettingsTransfer.Apply(self.db.profile, imported)
     self:ApplyProfileSettings()
     return true, "Настройки профиля импортированы."
@@ -2363,6 +2364,30 @@ function RLHelper:CreateOptionsPanel()
         end
     end)
 
+    -- Toolbar clicks can run while the edit box still has keyboard focus.
+    local function bindMessage(edit, key)
+        local function save(box)
+            local text = box:GetText()
+            if RLHelper.db.profile[key] == text then return end
+            RLHelper.db.profile[key] = text
+            if key == "discordLink" then RLHelper:RefreshDiscordButton() end
+        end
+        edit:SetTextInsets(2, 8, 0, 0)
+        edit:SetScript("OnEditFocusGained", function(box)
+            RLHelper.pendingSetting = box
+            box:HighlightText()
+        end)
+        edit:SetScript("OnTextChanged", function(box, userInput)
+            if userInput and RLHelper.pendingSetting == box then save(box) end
+        end)
+        edit:SetScript("OnEnterPressed", function(box) box:ClearFocus() end)
+        edit:SetScript("OnEditFocusLost", function(box)
+            if RLHelper.pendingSetting == box then RLHelper.pendingSetting = nil end
+            box:HighlightText(0, 0)
+            box:SetCursorPosition(0)
+        end)
+    end
+
     local cancelLabel = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     cancelLabel:SetPoint("TOPLEFT", themeDropdown, "BOTTOMLEFT", 16, -12)
     cancelLabel:SetText("Текст сообщения отмены пула")
@@ -2374,9 +2399,7 @@ function RLHelper:CreateOptionsPanel()
     end
     cancelEditBox:SetPoint("TOPLEFT", cancelLabel, "BOTTOMLEFT", 0, -8)
     cancelEditBox:SetAutoFocus(false)
-    self:BindSettingEdit(cancelEditBox, function(self)
-        RLHelper.db.profile.pullCancelMessage = self:GetText()
-    end)
+    bindMessage(cancelEditBox, "pullCancelMessage")
 
     local discordLabel = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     discordLabel:SetPoint("TOPLEFT", cancelEditBox, "BOTTOMLEFT", 0, -10)
@@ -2389,10 +2412,7 @@ function RLHelper:CreateOptionsPanel()
     end
     discordEditBox:SetPoint("TOPLEFT", discordLabel, "BOTTOMLEFT", 0, -8)
     discordEditBox:SetAutoFocus(false)
-    self:BindSettingEdit(discordEditBox, function(self)
-        RLHelper.db.profile.discordLink = self:GetText()
-        RLHelper:RefreshDiscordButton()
-    end)
+    bindMessage(discordEditBox, "discordLink")
 
     local bossOnlyHistory = CreateFrame("CheckButton", "RLHelperBossOnlyHistoryCheckButton", content,
         "InterfaceOptionsCheckButtonTemplate")
@@ -2512,7 +2532,9 @@ function RLHelper:CreateOptionsPanel()
         refreshProfileLabel()
         UIDropDownMenu_SetText(themeDropdown, themeLabels[UITheme.GetName(RLHelper)])
         cancelEditBox:SetText(RLHelper.db.profile.pullCancelMessage or "")
+        cancelEditBox:SetCursorPosition(0)
         discordEditBox:SetText(RLHelper.db.profile.discordLink or "")
+        discordEditBox:SetCursorPosition(0)
         bossOnlyHistory:SetChecked(RLHelper.db.profile.bossOnlyHistory)
         igor:SetChecked(RLHelper.db.profile.igor)
     end

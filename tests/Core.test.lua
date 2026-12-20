@@ -995,13 +995,19 @@ describe("RLHelper settings helpers", function()
         _G.CreateFrame = ui.newFrame
         _G.InterfaceOptions_AddCategory = function() end
         local db = M:New("RLHelperDB", { profile = { discordLink = "Common" }, char = {} })
-        db.profiles["Guild: Beta"] = { discordLink = "Beta" }
-        db.profiles["Guild: Alpha"] = { discordLink = "Alpha" }
+        db.profiles["Guild: Beta"] = { discordLink = "Beta", pullCancelMessage = "Стоп Б" }
+        db.profiles["Guild: Alpha"] = { discordLink = "Alpha", pullCancelMessage = "Стоп А" }
+        db.profiles["Guild: Empty"] = { discordLink = "", pullCancelMessage = "" }
         RLHelper.db = db
         local main, apply, oldRefresh = RLHelper.mainFrame, RLHelper.ApplyProfileSettings, RLHelper.refreshOptions
         local addButton = UIDropDownMenu_AddButton
-        RLHelper.mainFrame = {}
-        RLHelper.ApplyProfileSettings = function(self) self.refreshOptions() end
+        RLHelper.mainFrame = { discordButton = ui.newFrame("Button") }
+        RLHelper.ApplyProfileSettings = function(self)
+            self:RefreshDiscordButton()
+            self.refreshOptions()
+        end
+        local sent = {}
+        _G.SendChatMessage = function(text) sent[#sent + 1] = text end
         RLHelper:CreateOptionsPanel()
         local menu = ui.namedFrames.RLHelperProfileDropdown
         local link = ui.namedFrames.RLHelperDiscordLinkEditBox
@@ -1016,11 +1022,25 @@ describe("RLHelper settings helpers", function()
         assert.equals("Beta", link:GetText())
         link.scripts.OnEditFocusGained(link)
         link:SetText("Edited")
+        link.scripts.OnTextChanged(link, true)
         choices().Alpha.func()
+        local cancel = ui.namedFrames.RLHelperPullCancelEditBox
+        assert.is_true(link.clearedFocus)
         assert.equals("Alpha", link:GetText())
+        assert.equals("Стоп А", cancel:GetText())
         assert.is_true(choices().Alpha.checked)
+        RLHelper:SendDiscordLink()
+        choices().Empty.func()
+        assert.equals("", link:GetText())
+        assert.equals("", cancel:GetText())
+        assert.is_false(RLHelper.mainFrame.discordButton.visible)
+        assert.is_false(RLHelper:SendDiscordLink())
         choices().Beta.func()
         assert.equals("Edited", link:GetText())
+        assert.equals("Стоп Б", cancel:GetText())
+        assert.is_true(RLHelper.mainFrame.discordButton.visible)
+        RLHelper:SendDiscordLink()
+        assert.same({ "Alpha", "Edited" }, sent)
         RLHelper:UpdateGuildProfile("GUILD_ROSTER_UPDATE")
         assert.equals("Beta", menu.text)
         choices()["Общий"].func()
@@ -1080,6 +1100,46 @@ describe("RLHelper settings helpers", function()
         end
     end)
 
+    it("sends only the current field before Enter and keeps Discord and pull text separate", function()
+        _G.UIParent = ui.newFrame("Frame", "UIParent")
+        _G.CreateFrame = ui.newFrame
+        _G.InterfaceOptions_AddCategory = function() end
+        local sent = {}
+        _G.SendChatMessage = function(text) sent[#sent + 1] = text end
+        _G.GetRealNumRaidMembers = function() return 0 end
+        RLHelper.db.profile.discordLink = "Старая https://discord.gg/old"
+        RLHelper.db.profile.pullCancelMessage = "ГАЛЯ, ОТМЕНА!"
+        local previousFrame = RLHelper.mainFrame
+        RLHelper.mainFrame = { discordButton = ui.newFrame("Button") }
+        RLHelper:CreateOptionsPanel()
+        RLHelper.optionsPanel.scripts.OnShow()
+        local link, cancel = ui.namedFrames.RLHelperDiscordLinkEditBox, ui.namedFrames.RLHelperPullCancelEditBox
+        local function paste(box, text)
+            box.scripts.OnEditFocusGained(box)
+            local old = box.highlighted and "" or box:GetText()
+            box:SetText(old .. text)
+            box.scripts.OnTextChanged(box, true)
+        end
+        local newLink = "Гильдия https://discord.gg/new"
+        paste(link, newLink)
+        RLHelper:SendDiscordLink()
+        assert.same({ newLink }, sent)
+        assert.equals("ГАЛЯ, ОТМЕНА!", RLHelper.db.profile.pullCancelMessage)
+        link:ClearFocus()
+        paste(cancel, "Стоп пул")
+        RLHelper:CancelDBMPullCountdown()
+        assert.same({ newLink, "Стоп пул" }, sent)
+        cancel:ClearFocus()
+        paste(link, "")
+        assert.is_false(RLHelper.mainFrame.discordButton.visible)
+        assert.is_false(RLHelper:SendDiscordLink())
+        link:ClearFocus()
+        RLHelper.optionsPanel.scripts.OnShow()
+        assert.equals("", link:GetText())
+        assert.equals("Стоп пул", cancel:GetText())
+        RLHelper.mainFrame = previousFrame
+    end)
+
     it("stores the Discord link from the options edit box and refreshes the button", function()
         local editBoxes = ui.editBoxes
         local refreshCalls = 0
@@ -1098,7 +1158,9 @@ describe("RLHelper settings helpers", function()
         end
 
         RLHelper:CreateOptionsPanel()
+        editBoxes[2].scripts.OnEditFocusGained(editBoxes[2])
         editBoxes[2]:SetText("https://discord.gg/options")
+        editBoxes[2].scripts.OnTextChanged(editBoxes[2], true)
         editBoxes[2].scripts.OnEnterPressed(editBoxes[2])
         RLHelper.RefreshDiscordButton = originalRefreshDiscordButton
 

@@ -159,6 +159,7 @@
 
 - The user's hybrid DK tank rotation has repeated Rune Strike, Icy Touch, Plague Strike and Death Coil but no Heart Strike, Frost Strike, Howling Blast or Scourge Strike. Do not reject this as insufficient meter activity just because talent-only signatures are absent. Use the guarded rotation heuristic and map it to existing Blood (250) thresholds, as explicitly chosen on 2026-10-11; do not add a separate Hybrid threshold.
 
+- Profile changes replace the displayed and outgoing message values completely, including empty strings. End the old edit before switching. Test paste, sending before Enter, switching to an empty profile and back, and reload locally before requesting diagnostics.
 - A profile label alone does not let players edit another guild's settings. Offer an actual selector, preserve the manual choice through roster events and reloads, and verify switching back retains separate edits.
 - Guild settings profiles are keyed only by guild name. The user explicitly excluded realms on 2026-12-06; do not add a realm prefix, suffix, or server selector. Keep character history separate and distinguish guild profiles within an account from cross-account synchronization.
 

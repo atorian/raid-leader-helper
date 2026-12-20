@@ -317,8 +317,34 @@ function RLHelper:RefreshDiscordButton()
     end
 end
 
+local function inviteCount(text)
+    local normalized = text:lower():gsub("discordapp%.com/invite/", "discord.gg/")
+        :gsub("discord%.com/invite/", "discord.gg/")
+    local _, count = normalized:gsub("discord%.gg/[%w_%-]", "")
+    return count
+end
+
+-- Some clients leave the old text in place when pasting into a focused field.
+-- Only drop an exact previous value when the inserted part is itself one invite.
+local function replacementInvite(previous, text, cancelMessage)
+    if not previous or previous == "" or #text <= #previous or inviteCount(previous) == 0 then return end
+    local inserted
+    if text:sub(1, #previous) == previous then
+        inserted = text:sub(#previous + 1)
+    elseif text:sub(-#previous) == previous then
+        inserted = text:sub(1, #text - #previous)
+    end
+    if not inserted or inviteCount(inserted) ~= 1 then return end
+    if cancelMessage and cancelMessage ~= "" and inserted:find(cancelMessage, 1, true) then return end
+    return trimText(inserted)
+end
+
 function RLHelper:SendDiscordLink()
     local link = self:GetDiscordLink()
+    if inviteCount(link) > 1 then
+        self:Print("В поле «Ссылка Discord» несколько приглашений. Оставьте одну ссылку в текущем профиле.")
+        return false
+    end
     if link == "" or type(SendChatMessage) ~= "function" then
         return false
     end
@@ -2368,7 +2394,16 @@ function RLHelper:CreateOptionsPanel()
     local function bindMessage(edit, key)
         local function save(box)
             local text = box:GetText()
-            if RLHelper.db.profile[key] == text then return end
+            local previous = RLHelper.db.profile[key]
+            if previous == text then return end
+            if key == "discordLink" then
+                local replacement = replacementInvite(previous, text, RLHelper.db.profile.pullCancelMessage)
+                if replacement then
+                    text = replacement
+                    box:SetText(text)
+                    box:SetCursorPosition(0)
+                end
+            end
             RLHelper.db.profile[key] = text
             if key == "discordLink" then RLHelper:RefreshDiscordButton() end
         end

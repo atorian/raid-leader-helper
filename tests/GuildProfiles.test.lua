@@ -45,6 +45,113 @@ describe('Guild settings profiles', function()
         _G.GetGuildInfo, _G.IsInGuild = originalGuildInfo, originalIsInGuild
     end)
 
+    describe('Discord toolbar output', function()
+        local ui, globals, previous, sent, notices, menu, link, cancel
+        local common = 'Наш канал https://discord.gg/old'
+        local guildLink = 'Гильдия https://discord.gg/new'
+        local stop = 'ГАЛЯ, ОТМЕНА!'
+        local function selectProfile(label)
+            local choices = {}
+            _G.UIDropDownMenu_AddButton = function(info) choices[info.text] = info end
+            menu.initialize(menu)
+            assert(choices[label]).func()
+        end
+        local function typeText(box, text)
+            box.scripts.OnEditFocusGained(box)
+            box:SetText(text)
+            box.scripts.OnTextChanged(box, true)
+        end
+        local function clickDiscord()
+            local button = addon.mainFrame.discordButton
+            button:GetScript('OnClick')(button, 'LeftButton')
+        end
+        before_each(function()
+            ui, globals, previous, sent, notices = require('tests.frame_mock')(), {}, {}, {}, {}
+            for _, key in ipairs({ 'UIParent', 'CreateFrame', 'InterfaceOptions_AddCategory',
+                'UIDropDownMenu_AddButton', 'GetScreenWidth', 'GetScreenHeight', 'SendChatMessage',
+                'GetRealNumRaidMembers', 'UnitIsGroupLeader' }) do globals[key] = _G[key] or false end
+            for key, value in pairs(addon) do previous[key] = value end
+            _G.UIParent, _G.CreateFrame = ui.newFrame('Frame'), ui.newFrame
+            _G.InterfaceOptions_AddCategory = function() end
+            _G.GetScreenWidth, _G.GetScreenHeight = function() return 1920 end, function() return 1080 end
+            _G.GetRealNumRaidMembers = function() return 25 end
+            _G.UnitIsGroupLeader = function() return true end
+            _G.SendChatMessage = function(text, channel) sent[#sent + 1] = { text, channel } end
+            addon.Print = function(_, text) notices[#notices + 1] = text end
+            saved.profiles.Default.discordLink, saved.profiles.Default.pullCancelMessage = common, stop
+            addon.db, addon.mainFrame, addon.themeButtons = helper.db, nil, nil
+            addon.currentCombat, addon.journalView = { events = {} }, 'ALL'
+            addon:UpdateGuildProfile()
+            addon:CreateMainFrame()
+            addon:CreateOptionsPanel()
+            addon.optionsPanel:GetScript('OnShow')()
+            menu, link, cancel = ui.namedFrames.RLHelperProfileDropdown, ui.namedFrames.RLHelperDiscordLinkEditBox,
+                ui.namedFrames.RLHelperPullCancelEditBox
+        end)
+        after_each(function()
+            ui.restoreGlobals()
+            for key, value in pairs(globals) do _G[key] = value or nil end
+            for key in pairs(addon) do if previous[key] == nil then addon[key] = nil end end
+            for key, value in pairs(previous) do addon[key] = value end
+        end)
+
+        it('sends one exact message per click across guild, common, empty and reloaded profiles', function()
+            typeText(link, guildLink)
+            clickDiscord()
+            selectProfile('Общий')
+            clickDiscord()
+            typeText(link, '')
+            assert.is_false(addon.mainFrame.discordButton:IsShown())
+            clickDiscord()
+            selectProfile('Guild A')
+            assert.is_true(addon.mainFrame.discordButton:IsShown())
+            assert.equals(guildLink, link:GetText())
+            assert.equals(stop, cancel:GetText())
+            _G.GetRealNumRaidMembers = function() return 0 end
+            clickDiscord()
+            addon.db = newDatabase(RLHelperJournal.Copy(saved))
+            addon:UpdateGuildProfile()
+            addon.optionsPanel:GetScript('OnShow')()
+            clickDiscord()
+            assert.same({ { guildLink, 'RAID_WARNING' }, { common, 'RAID_WARNING' },
+                { guildLink, 'PARTY' }, { guildLink, 'PARTY' } }, sent)
+        end)
+
+        it('replaces an old invite when a new one is pasted without selecting the old text', function()
+            for _, combined in ipairs({ common .. guildLink, guildLink .. common }) do
+                typeText(link, combined)
+                assert.equals(guildLink, link:GetText())
+                assert.equals(guildLink, addon.db.profile.discordLink)
+                assert.equals(stop, addon.db.profile.pullCancelMessage)
+                clickDiscord()
+                typeText(link, common)
+            end
+            assert.same({ { guildLink, 'RAID_WARNING' }, { guildLink, 'RAID_WARNING' } }, sent)
+        end)
+
+        it('does not strip the old link and leak the cancellation when a mixed string is pasted', function()
+            typeText(link, common .. stop .. guildLink)
+            clickDiscord()
+            assert.same({}, sent)
+            assert.equals(1, #notices)
+            assert.equals(stop, cancel:GetText())
+        end)
+
+        it('does not send a saved mixture of two invites and a pull cancellation', function()
+            local mixed = common .. stop .. guildLink
+            saved.profiles['Guild: Guild A'].discordLink = mixed
+            addon.db = newDatabase(RLHelperJournal.Copy(saved))
+            addon.optionsPanel:GetScript('OnShow')()
+            clickDiscord()
+            assert.same({}, sent)
+            assert.equals(1, #notices)
+            assert.equals(mixed, link:GetText())
+            typeText(link, guildLink)
+            clickDiscord()
+            assert.same({ { guildLink, 'RAID_WARNING' } }, sent)
+        end)
+    end)
+
     it('seeds guild profiles once, shares them across characters and realms, and preserves personal data', function()
         local character = helper.db.char
         character.combatHistoryV2 = { combats = { 'history' } }

@@ -7,14 +7,33 @@ local awards = require('modules.EPAwards')
 addon.modules.EPAwards = nil
 
 describe('DPS meter sources', function()
-    local original, completed, hooks
+    local original, completed, hooks, recountLocale
     before_each(function()
         meters:Stop()
         original = { recount = Recount, skada = Skada, details = Details, metadata = GetAddOnMetadata, debug = addon.Debug, hook = hooksecurefunc, raid = GetNumRaidMembers,
             guid = UnitGUID, class = UnitClass, spec = addon.GetUnitSpec, spellInfo = GetSpellInfo, db = addon.db, buildInfo = GetBuildInfo,
-            active = awards.active, instance = addon.currentInstanceId }
+            active = awards.active, instance = addon.currentInstanceId, libStub = LibStub }
         completed, hooks = {}, 0
-        _G.GetSpellInfo = function(id) return "Spell " .. tostring(id) end
+        recountLocale = {DoT = 'УЗВ'}
+        _G.LibStub = function(name, ...)
+            if name == 'AceLocale-3.0' then
+                return {GetLocale = function(_, application)
+                    assert.equals('Recount', application)
+                    return recountLocale
+                end}
+            end
+            return original.libStub(name, ...)
+        end
+        local spellNames = {
+            [15407] = 'Пытка разума', [58381] = 'Пытка разума',
+            [34914] = 'Прикосновение вампира', [48160] = 'Прикосновение вампира',
+            [2944] = 'Всепожирающая чума', [48300] = 'Всепожирающая чума',
+            [589] = 'Слово Тьмы: Боль', [48125] = 'Слово Тьмы: Боль',
+            [63675] = 'Беспощадная всепожирающая чума',
+            [56815] = 'Рунический удар', [45477] = 'Ледяное прикосновение', [45462] = 'Удар чумы',
+            [47541] = 'Лик смерти', [45902] = 'Кровавый удар', [55095] = 'Озноб', [55078] = 'Кровавая чума'
+        }
+        _G.GetSpellInfo = function(id) return spellNames[id] or "Spell " .. tostring(id) end
         _G.Skada, _G.Details = nil, nil
         _G.GetAddOnMetadata = function(name, key)
             local meter = _G[name]
@@ -77,6 +96,7 @@ describe('DPS meter sources', function()
         _G.GetSpellInfo, _G.GetBuildInfo = original.spellInfo, original.buildInfo
         addon.GetUnitSpec, addon.db, addon.currentInstanceId = original.spec, original.db, original.instance
         awards.active = original.active
+        _G.LibStub = original.libStub
     end)
 
     local function oozeEvents()
@@ -267,6 +287,35 @@ describe('DPS meter sources', function()
         assert.is_nil(names.Pet)
     end)
 
+    it('recognizes Recount periodic talent names with its localized suffix, preserving ambiguity checks', function()
+        for index, suffix in ipairs({'УЗВ', 'DoT', '持续伤害'}) do
+            recountLocale.DoT = suffix
+            Recount.InCombat, Recount.InCombatT, Recount.db2.FightNum = true, 1000, 7
+            Recount.db2.combatants = {}
+            local samples = {
+                {name = 'Shadow', class = 'PRIEST', spell = 34914, spec = 258},
+                {name = 'Affliction', class = 'WARLOCK', spell = 30108, spec = 265},
+                {name = 'Fire', class = 'MAGE', spell = 44457, spec = 63},
+                {name = 'AmbiguousImmolation', class = 'WARLOCK', spell = 50590},
+                {name = 'UnknownSuffix', class = 'PRIEST', spell = 34914, suffix = 'unknown'},
+                {name = 'Conflict', class = 'PRIEST', spell = 34914, heal = 47540},
+                {name = 'HolyConflict', class = 'PRIEST', spell = 34914, heal = 34861}
+            }
+            for _, sample in ipairs(samples) do
+                Recount.db2.combatants[sample.name] = {Name = sample.name, enClass = sample.class,
+                    type = 'Grouped', LastFightIn = 7, Fights = {CurrentFightData = {
+                        Damage = 100000, ActiveTime = 90,
+                        Attacks = {[GetSpellInfo(sample.spell) .. ' (' .. (sample.suffix or suffix) .. ')'] = {count = 42}},
+                        Heals = sample.heal and {[GetSpellInfo(sample.heal)] = {count = 10}} or {}}}}
+            end
+            meters:BossKilled(37813)
+            Recount:LeaveCombat(1090)
+            local players = {}
+            for _, player in ipairs(completed[index].players) do players[player.name] = player end
+            for _, sample in ipairs(samples) do assert.equals(sample.spec, players[sample.name].spec, sample.name) end
+        end
+    end)
+
     it('recognizes Skada spell IDs and healing spells without inferring specs from shared spell names', function()
         local set = { gotboss = 37813, success = true, starttime = 1000, endtime = 1180,
             players = {
@@ -294,6 +343,27 @@ describe('DPS meter sources', function()
     end)
 
     local rotations = {
+        {name = 'DKHybridScreenshot', class = 'DEATHKNIGHT', spec = 250, minDuration = 30,
+            spells = {[56815] = 22, [45477] = 48, [45462] = 43, [47541] = 19, [55095] = 63, [55078] = 62, [45902] = 8}},
+        {name = 'DKBlood', class = 'DEATHKNIGHT', spec = 250,
+            spells = {[56815] = 22, [45477] = 48, [45462] = 43, [47541] = 19, [55050] = 10}},
+        {name = 'DKFrostStrike', class = 'DEATHKNIGHT', spec = 251,
+            spells = {[56815] = 22, [45477] = 48, [45462] = 43, [47541] = 19, [49143] = 10}},
+        {name = 'DKHowlingBlast', class = 'DEATHKNIGHT', spec = 251,
+            spells = {[56815] = 22, [45477] = 48, [45462] = 43, [47541] = 19, [49184] = 10}},
+        {name = 'DKUnholy', class = 'DEATHKNIGHT', spec = 252,
+            spells = {[56815] = 22, [45477] = 48, [45462] = 43, [47541] = 19, [55090] = 10}},
+        {name = 'DKConflictingTalents', class = 'DEATHKNIGHT',
+            spells = {[56815] = 22, [45477] = 48, [45462] = 43, [47541] = 19, [49143] = 10, [55090] = 10}},
+        {name = 'DKSparseTank', class = 'DEATHKNIGHT', spells = {[56815] = 2, [45477] = 48, [45462] = 43, [47541] = 19}},
+        {name = 'DKOnlySharedAttacks', class = 'DEATHKNIGHT', spells = {[45477] = 48, [45462] = 43, [47541] = 19}},
+        {name = 'DKMinimalTank', class = 'DEATHKNIGHT', spec = 250, minDuration = 30,
+            spells = {[56815] = 3, [45477] = 3, [45462] = 3, [47541] = 3}},
+        {name = 'ShadowScreenshot', class = 'PRIEST', spec = 258,
+            spells = {[58381] = 187, [48160] = 42, [48300] = 114, [63675] = 1, [48125] = 13}},
+        {name = 'ShadowWithoutTouch', class = 'PRIEST', spec = 258, spells = {[58381] = 187, [48300] = 114, [48125] = 13}},
+        {name = 'SharedPriestSpells', class = 'PRIEST', spells = {[48300] = 114, [48125] = 13}},
+        {name = 'ShadowConflict', class = 'PRIEST', spells = {[58381] = 187, [47540] = 10}},
         {name = 'Cat', class = 'DRUID', spec = 103, spells = {[5221] = 25, [1822] = 20, [1079] = 30, [6807] = 1}},
         {name = 'Bear', class = 'DRUID', spec = 104, spells = {[6807] = 40, [33745] = 30, [33878] = 15, [5221] = 1}},
         {name = 'MixedForms', class = 'DRUID', spells = {[5221] = 20, [1822] = 20, [6807] = 20, [33745] = 20}},
@@ -332,7 +402,11 @@ describe('DPS meter sources', function()
             Recount.db2.combatants = {}
             for _, rotation in ipairs(rotations) do
                 local attacks = {}
-                for id, count in pairs(rotation.spells) do attacks[GetSpellInfo(id)] = {count = count} end
+                for id, count in pairs(rotation.spells) do
+                    local name = GetSpellInfo(id)
+                    if id == 48160 or id == 48125 or id == 55095 or id == 55078 then name = name .. ' (' .. recountLocale.DoT .. ')' end
+                    attacks[name] = {count = count}
+                end
                 Recount.db2.combatants[rotation.name] = {Name = rotation.name, enClass = rotation.class,
                     type = 'Grouped', LastFightIn = 7,
                     Fights = {CurrentFightData = {Attacks = attacks, Damage = 100000, ActiveTime = duration}}}

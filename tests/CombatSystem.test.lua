@@ -69,7 +69,7 @@ describe("Боевая система", function()
         wipe(RLHelper.activePlayers)
         wipe(RLHelper.enemyEvents)
 
-        RLHelper.db = {
+        RLHelper.db = M:New("RLHelperDB", {
             profile = {
                 debug = false,
                 combatHistory = {},
@@ -78,7 +78,7 @@ describe("Боевая система", function()
             char = {
                 combatHistoryV2 = { schemaVersion = 2, nextCombatId = 1, combats = {} }
             }
-        }
+        })
 
         M:ClearUnitGUIDs()
         M.partySize = 0

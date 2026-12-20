@@ -100,7 +100,10 @@ return function()
         end
         function frame:SetChecked(value) self.checked = value end
         function frame:GetChecked() return self.checked end
-        function frame:ClearFocus() self.clearedFocus = true end
+        function frame:ClearFocus()
+            self.clearedFocus = true
+            if self.scripts.OnEditFocusLost then self.scripts.OnEditFocusLost(self) end
+        end
         function frame:CreateFontString() return newFrame('FontString', nil, self) end
         function frame:CreateTexture() return newFrame('Texture', nil, self) end
         function frame:GetFontString()

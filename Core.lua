@@ -186,7 +186,7 @@ local defaults = {
         theme = "current",
         pullCancelMessage = "ГАЛЯ, ОТМЕНА!",
         discordLink = "",
-        gpAwardButtonsEnabled = false,
+        gpAwardButtonsEnabled = true,
         gpAwardReasons = DEFAULT_GP_AWARD_REASONS,
         bossOnlyHistory = false,
         igor = false,
@@ -460,12 +460,14 @@ function RLHelper:OnInitialize()
     self.enemyEvents = self.enemyEvents or {}
 
     self.db = LibStub("AceDB-3.0"):New("RLHelperDB", defaults, true)
+    self.db.RegisterCallback(self, "OnDatabaseShutdown", "CommitPendingSetting")
     self.db.profile.displayOnlyInGroup = nil
     for _, profile in pairs(self.db.sv and self.db.sv.profiles or {}) do
         profile.displayOnlyInGroup = nil
     end
 
     self:InitializeJournal()
+    self:UpdateGuildProfile()
 
     self:RegisterChatCommand("rlh", "HandleSlashCommand")
 
@@ -509,6 +511,8 @@ function RLHelper:OnEnable()
     self:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
     self:RegisterEvent("CHAT_MSG_ADDON")
     self:RegisterEvent("PLAYER_ENTERING_WORLD")
+    self:RegisterEvent("PLAYER_GUILD_UPDATE")
+    self:RegisterEvent("GUILD_ROSTER_UPDATE", "UpdateGuildProfile")
     self:RegisterEvent("PLAYER_REGEN_DISABLED")
     self:RegisterEvent("PLAYER_REGEN_ENABLED")
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
@@ -877,6 +881,7 @@ function RLHelper:UpdateZoneContext(reason, silent)
 end
 
 function RLHelper:PLAYER_ENTERING_WORLD()
+    self:UpdateGuildProfile()
     self:RefreshGroupRoster()
     self:UpdateZoneContext("PLAYER_ENTERING_WORLD")
 end
@@ -1021,7 +1026,25 @@ function RLHelper:CHAT_MSG_ADDON(_, prefix, message, channel, sender)
     if self.journalSync then self.journalSync:Receive(prefix, message, channel, sender) end
 end
 
+-- ClearFocus runs the field's normal validation before AceDB strips defaults.
+function RLHelper:CommitPendingSetting()
+    if self.pendingSetting then self.pendingSetting:ClearFocus() end
+end
+
+function RLHelper:BindSettingEdit(edit, save)
+    edit:SetScript("OnEditFocusGained", function() self.pendingSetting = edit end)
+    edit:SetScript("OnEditFocusLost", function()
+        if self.pendingSetting == edit then self.pendingSetting = nil end
+        save(edit)
+    end)
+    edit:SetScript("OnHide", function()
+        if self.pendingSetting == edit then self:CommitPendingSetting() end
+    end)
+    edit:SetScript("OnEnterPressed", function() edit:ClearFocus() end)
+end
+
 function RLHelper:OnDisable()
+    self:CommitPendingSetting()
     if self.journalSync then self.journalSync:Reset() end
 end
 
@@ -1849,7 +1872,10 @@ function RLHelper:CreateMainFrame()
     end
     frame:SetScript("OnDragStart", function(self) self:BeginWindowDrag() end)
     frame:SetScript("OnDragStop", frame.EndWindowDrag)
-    frame:SetScript("OnHide", frame.EndWindowDrag)
+    frame:SetScript("OnHide", function(hidden)
+        hidden:EndWindowDrag()
+        self:CommitPendingSetting()
+    end)
 
     frame:SetBackdrop({
         bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
@@ -2204,6 +2230,30 @@ function RLHelper:CreateMinimapButton()
     self.minimapButton = button
 end
 
+function RLHelper:UpdateGuildProfile()
+    local profileName = self.db.char.manualProfile
+    if not profileName then
+        local guild = GetGuildInfo("player")
+        -- Guild membership can arrive before the name during login.
+        if not guild and IsInGuild() then return false end
+        profileName = guild and ("Guild: " .. guild) or "Default"
+    end
+    if self.db:GetCurrentProfile() == profileName then return false end
+
+    -- Seed new guilds from the legacy common profile, never from another guild.
+    local copyCommon = profileName ~= "Default" and not self.db.profiles[profileName] and self.db.profiles.Default
+    self:CommitPendingSetting()
+    self.db:SetProfile(profileName)
+    if copyCommon then self.db:CopyProfile("Default") end
+    if self.mainFrame then self:ApplyProfileSettings() end
+    return true
+end
+
+function RLHelper:PLAYER_GUILD_UPDATE(_, unit)
+    if unit and unit ~= "player" then return end
+    self:UpdateGuildProfile()
+end
+
 function RLHelper:ExportSettings()
     local epAwards = self:GetModule("EPAwards", true)
     if epAwards then epAwards:GetSettings() end
@@ -2214,6 +2264,11 @@ function RLHelper:ImportSettings(text)
     local imported, message = RLHelperSettingsTransfer.Decode(text)
     if not imported then return false, message end
     RLHelperSettingsTransfer.Apply(self.db.profile, imported)
+    self:ApplyProfileSettings()
+    return true, "Настройки профиля импортированы."
+end
+
+function RLHelper:ApplyProfileSettings()
     self:SetTheme(self.db.profile.theme)
     self:MinimizeWindow()
     self:RefreshDiscordButton()
@@ -2224,7 +2279,7 @@ function RLHelper:ImportSettings(text)
         epAwards:SetRT(settings.rt)
         epAwards:SetDPSSource(settings.dpsSource)
     end
-    return true, "Настройки аккаунта импортированы."
+    if self.refreshOptions then self.refreshOptions() end
 end
 
 function RLHelper:CreateOptionsPanel()
@@ -2240,7 +2295,7 @@ function RLHelper:CreateOptionsPanel()
     scrollFrame:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -30, 12)
 
     local content = CreateFrame("Frame", "RLHelperOptionsPanelContent", scrollFrame)
-    content:SetSize(440, 760)
+    content:SetSize(440, 800)
     if scrollFrame.SetScrollChild then
         scrollFrame:SetScrollChild(content)
     end
@@ -2249,8 +2304,47 @@ function RLHelper:CreateOptionsPanel()
     title:SetPoint("TOPLEFT", content, "TOPLEFT", 12, 0)
     title:SetText("RL Helper")
 
+    local profileLabel = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    profileLabel:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -12)
+    profileLabel:SetText("Текущий профиль")
+    local profileDropdown = CreateFrame("Frame", "RLHelperProfileDropdown", content, "UIDropDownMenuTemplate")
+    profileDropdown:SetPoint("TOPLEFT", profileLabel, "BOTTOMLEFT", -16, -4)
+    local function profileTitle(key)
+        if key == "Default" then return "Общий" end
+        return (key:gsub("^Guild: ", ""))
+    end
+    local function refreshProfileLabel()
+        local width = scrollFrame:GetWidth()
+        -- Left edge 12 - 16, stock dropdown adds 50, reserve 10 at the right.
+        UIDropDownMenu_SetWidth(profileDropdown, (width > 0 and width or 375) - 56)
+        local db = RLHelper.db
+        local name = profileTitle(db.keys and db.keys.profile or "Default")
+        UIDropDownMenu_SetText(profileDropdown, db.char and db.char.manualProfile and name or "Авто: " .. name)
+    end
+    UIDropDownMenu_Initialize(profileDropdown, function()
+        local db = RLHelper.db
+        local function addProfile(key, label)
+            local info = UIDropDownMenu_CreateInfo()
+            info.text, info.checked = label, db.char.manualProfile == key
+            info.func = function()
+                db.char.manualProfile = key
+                if not RLHelper:UpdateGuildProfile() then refreshProfileLabel() end
+            end
+            UIDropDownMenu_AddButton(info)
+        end
+        addProfile(nil, "Автоматически по гильдии")
+        addProfile("Default", "Общий")
+        local profiles = db:GetProfiles()
+        table.sort(profiles)
+        for _, key in ipairs(profiles) do
+            if key ~= "Default" then addProfile(key, profileTitle(key)) end
+        end
+    end)
+    scrollFrame:SetScript("OnSizeChanged", refreshProfileLabel)
+    refreshProfileLabel()
+
     local themeLabel = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    themeLabel:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -24)
+    themeLabel:SetPoint("TOPLEFT", profileDropdown, "BOTTOMLEFT", 16, -12)
     themeLabel:SetText("Тема оформления")
     local themeDropdown = CreateFrame("Frame", "RLHelperThemeDropdown", content, "UIDropDownMenuTemplate")
     themeDropdown:SetPoint("TOPLEFT", themeLabel, "BOTTOMLEFT", -16, -4)
@@ -2280,11 +2374,7 @@ function RLHelper:CreateOptionsPanel()
     end
     cancelEditBox:SetPoint("TOPLEFT", cancelLabel, "BOTTOMLEFT", 0, -8)
     cancelEditBox:SetAutoFocus(false)
-    cancelEditBox:SetScript("OnEnterPressed", function(self)
-        RLHelper.db.profile.pullCancelMessage = self:GetText()
-        self:ClearFocus()
-    end)
-    cancelEditBox:SetScript("OnEditFocusLost", function(self)
+    self:BindSettingEdit(cancelEditBox, function(self)
         RLHelper.db.profile.pullCancelMessage = self:GetText()
     end)
 
@@ -2299,12 +2389,7 @@ function RLHelper:CreateOptionsPanel()
     end
     discordEditBox:SetPoint("TOPLEFT", discordLabel, "BOTTOMLEFT", 0, -8)
     discordEditBox:SetAutoFocus(false)
-    discordEditBox:SetScript("OnEnterPressed", function(self)
-        RLHelper.db.profile.discordLink = self:GetText()
-        RLHelper:RefreshDiscordButton()
-        self:ClearFocus()
-    end)
-    discordEditBox:SetScript("OnEditFocusLost", function(self)
+    self:BindSettingEdit(discordEditBox, function(self)
         RLHelper.db.profile.discordLink = self:GetText()
         RLHelper:RefreshDiscordButton()
     end)
@@ -2416,11 +2501,7 @@ function RLHelper:CreateOptionsPanel()
             self:SetCursorPosition(0)
             RLHelper:RefreshGPAwardButtons()
         end
-        editBox:SetScript("OnEnterPressed", function(self)
-            saveReason(self)
-            self:ClearFocus()
-        end)
-        editBox:SetScript("OnEditFocusLost", saveReason)
+        self:BindSettingEdit(editBox, saveReason)
 
         gpReasonEditBoxes[amount] = editBox
         gpReasonAnchor = label
@@ -2428,6 +2509,7 @@ function RLHelper:CreateOptionsPanel()
     end
 
     local function refreshSettings()
+        refreshProfileLabel()
         UIDropDownMenu_SetText(themeDropdown, themeLabels[UITheme.GetName(RLHelper)])
         cancelEditBox:SetText(RLHelper.db.profile.pullCancelMessage or "")
         discordEditBox:SetText(RLHelper.db.profile.discordLink or "")
@@ -2453,12 +2535,12 @@ function RLHelper:CreateOptionsPanel()
 
     local transferTitle = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     transferTitle:SetPoint("TOPLEFT", igor, "BOTTOMLEFT", 4, -22)
-    transferTitle:SetText("Перенос настроек аккаунта")
+    transferTitle:SetText("Перенос настроек профиля")
     local transferHelp = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     transferHelp:SetPoint("TOPLEFT", transferTitle, "BOTTOMLEFT", 0, -8)
     transferHelp:SetWidth(340)
     transferHelp:SetJustifyH("LEFT")
-    transferHelp:SetText("Экспорт: Ctrl+C. Импорт: вставьте строку через Ctrl+V.\nИмпорт заменяет общие настройки всех персонажей аккаунта.\nИстория боёв, результаты DPS и выполненные начисления ЕП не переносятся.")
+    transferHelp:SetText("Экспорт: Ctrl+C. Импорт: вставьте строку через Ctrl+V.\nИмпорт заменяет настройки текущего профиля.\nИстория боёв, результаты DPS и выполненные начисления ЕП не переносятся.")
     local transferEdit = CreateFrame("EditBox", "RLHelperSettingsTransferEditBox", content, "InputBoxTemplate")
     transferEdit:SetSize(340, 24)
     transferEdit:SetPoint("TOPLEFT", transferHelp, "BOTTOMLEFT", 0, -12)
@@ -2486,15 +2568,8 @@ function RLHelper:CreateOptionsPanel()
     importButton:SetText("Импорт")
     importButton:SetScript("OnClick", function()
         transferEdit:ClearFocus()
-        local ok, message = RLHelper:ImportSettings(transferEdit:GetText())
+        local _, message = RLHelper:ImportSettings(transferEdit:GetText())
         transferStatus:SetText(message)
-        if ok then
-            refreshSettings()
-            refreshHalionSettings()
-            refreshEPGPSettings()
-            local ep = RLHelper:GetModule("EPAwards", true)
-            if ep and ep.options then ep.options:GetScript("OnShow")(ep.options) end
-        end
     end)
     transferStatus:SetPoint("TOPLEFT", exportButton, "BOTTOMLEFT", 0, -8)
 
@@ -2502,6 +2577,13 @@ function RLHelper:CreateOptionsPanel()
     if epAwards then
         epAwards:CreateSettings(epgpContent, gpReasonAnchor)
         epgpContent:SetHeight(300 + epAwards.options:GetHeight())
+    end
+
+    self.refreshOptions = function()
+        refreshSettings()
+        refreshHalionSettings()
+        refreshEPGPSettings()
+        if epAwards and epAwards.options then epAwards.options:GetScript("OnShow")(epAwards.options) end
     end
 
     self.optionsPanel = panel

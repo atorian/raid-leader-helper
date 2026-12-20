@@ -3,6 +3,7 @@ local EPAwards = RLHelper:NewModule("EPAwards", "AceEvent-3.0")
 local BossIds = RLHelperBossIds
 local SAURFANG = BossIds.NPCS.DEATHBRINGER_SAURFANG
 local PUTRICIDE = BossIds.NPCS.PROFESSOR_PUTRICIDE
+local GAS_TARGET_ICON = "|TInterface\\Icons\\Spell_Holiday_ToW_SpiceCloud:14:14:0:0|t"
 local DPSMeters = RLHelper:GetModule("DPSMeters")
 local REWARDS = {
     { key = "attendance", name = "Приход", defaultAmount = 1000 },
@@ -684,7 +685,11 @@ function EPAwards:RefreshDPSWindow()
                     frame.rows[count] = row
                 end
                 row.player = player
-                row.cells[1]:SetText(player.name)
+                local name = player.name
+                if oozeMode and (player.gasTargets or 0) > 0 then
+                    name = name .. " " .. string.rep(GAS_TARGET_ICON, player.gasTargets)
+                end
+                row.cells[1]:SetText(name)
                 row.cells[2]:SetText(SPEC_BY_ID[player.spec] and SPEC_BY_ID[player.spec][3] or "Спек неизвестен")
                 row.cells[3]:SetText(oozeMode and tostring(total) or
                     (type(player.dps) == "number" and string.format("%.1f", player.dps) or "Нет данных"))
@@ -775,8 +780,7 @@ function EPAwards:CreateSettings(parent, anchor)
             save(edit:GetText())
             refresh()
         end
-        edit:SetScript("OnEnterPressed", function() edit:ClearFocus() end)
-        edit:SetScript("OnEditFocusLost", commit)
+        RLHelper:BindSettingEdit(edit, commit)
         edit:SetScript("OnEscapePressed", function() refresh(); edit:ClearFocus() end)
         refresh()
         table.insert(fields, refresh)

@@ -24,7 +24,7 @@ local SPEC_SPELLS = {
     MAGE = { {44425, 62}, {44457, 63}, {44572, 64} },
     PALADIN = { {20473, 65}, {53595, 66}, {53385, 70}, {35395, 70} },
     ROGUE = { {1329, 259}, {51690, 260}, {16511, 261} },
-    PRIEST = { {47540, 256}, {34861, 257}, {34914, 258} },
+    PRIEST = { {47540, 256}, {34861, 257}, {34914, 258}, {15407, 258} },
     SHAMAN = { {51490, 262}, {60103, 263}, {17364, 263}, {61295, 264} },
     -- Immolation shares a name with ordinary Incinerate/infernal damage: require its ID.
     WARLOCK = { {30108, 265}, {48181, 265}, {50590, 266, true}, {50796, 267}, {17962, 267} }
@@ -36,6 +36,10 @@ local SPEC_SPELLS = {
 local CAT_ATTACKS = {5221, 1822, 1079, 22568, 33876}
 local BEAR_ATTACKS = {6807, 33745, 33878, 779}
 local SPEC_ROTATIONS = {
+    DEATHKNIGHT = {
+        -- Hybrid tanks use the Blood threshold; rival talent abilities take priority.
+        {spec = 250, spells = {56815, 45477, 45462, 47541}, exclude = {49143, 49184, 55090}, minDuration = 30}
+    },
     DRUID = {
         {spec = 103, spells = CAT_ATTACKS, minSpells = 2, minCount = 2, rivals = BEAR_ATTACKS},
         {spec = 104, spells = BEAR_ATTACKS, minSpells = 2, minCount = 2, rivals = CAT_ATTACKS}
@@ -54,12 +58,16 @@ local SPEC_ROTATIONS = {
     }
 }
 
-local function specFromSpells(class, duration, ...)
+local function specFromSpells(class, duration, periodicSuffix, ...)
     local byId, byName, counts = {}, {}, {}
     local function addSpell(id, exact)
         byId[id] = id
         local name = GetSpellInfo(id)
-        if name and not exact then byName[name] = id end
+        if name and not exact then
+            byName[name] = id
+            -- Recount retains its localized DoT suffix in attack keys.
+            if periodicSuffix then byName[name .. periodicSuffix] = id end
+        end
     end
     for _, rule in ipairs(SPEC_SPELLS[class] or {}) do addSpell(rule[1], rule[3]) end
     for _, rotation in ipairs(SPEC_ROTATIONS[class] or {}) do
@@ -335,7 +343,7 @@ function DPSMeters:SkadaSetComplete(_, set)
     for _, player in ipairs(set.players or {}) do
         if player.class ~= "PET" then
             fight.players[#fight.players + 1] = { name = player.name, class = player.class,
-                spec = specFromSpells(player.class, set.starttime and set.endtime - set.starttime,
+                spec = specFromSpells(player.class, set.starttime and set.endtime - set.starttime, nil,
                     player.damagespells, player.healspells),
                 dps = type(player.GetDPS) == "function" and player:GetDPS() or nil }
         end
@@ -355,13 +363,16 @@ function DPSMeters:RecountFightComplete(recount, finish)
         recount.db2.FightNum ~= killed.number + 1 or recount.InCombat then return end
     local fight = { source = "Recount", boss = killed.boss, starttime = killed.starttime,
         endtime = finish, players = {}, oozeDamage = killed.oozeDamage, gasTargets = killed.gasTargets }
+    local aceLocale = LibStub("AceLocale-3.0", true)
+    local locale = aceLocale and aceLocale:GetLocale("Recount", true)
+    local periodicSuffix = locale and " (" .. locale["DoT"] .. ")"
     for name, player in pairs(recount.db2.combatants) do
         if (player.type == "Self" or player.type == "Grouped") and player.LastFightIn == killed.number and
             player.Fights and player.Fights.LastFightData then
             local _, dps = recount:MergedPetDamageDPS(player, "LastFightData")
             local data = player.Fights.LastFightData
             fight.players[#fight.players + 1] = { name = player.Name or name, class = player.enClass,
-                spec = specFromSpells(player.enClass, finish and finish - killed.starttime, data.Attacks, data.Heals), dps = dps }
+                spec = specFromSpells(player.enClass, finish and finish - killed.starttime, periodicSuffix, data.Attacks, data.Heals), dps = dps }
         end
     end
     self.complete(fight)
@@ -383,7 +394,7 @@ function DPSMeters:DetailsFightComplete(combat)
         -- Group actors already include their pets' damage in total.
         if player.grupo and not player.owner then
             local healer = type(combat.GetActor) == "function" and combat:GetActor(2, player.nome)
-            local spec = specFromSpells(player.classe, duration,
+            local spec = specFromSpells(player.classe, duration, nil,
                 type(player.GetSpellList) == "function" and player:GetSpellList() or nil,
                 healer and healer:GetSpellList())
             fight.players[#fight.players + 1] = { name = player.nome, class = player.classe,

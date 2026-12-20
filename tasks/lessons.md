@@ -154,3 +154,12 @@
 - Recount v4.0.1 compatibility must use the client TOC version from the fourth GetBuildInfo return, not GetAddOnMetadata("Recount", "Interface"): that field is unavailable in the client. Keep required API/data checks and test with Interface metadata returning nil; never make mocks expose unavailable TOC fields to pass version checks.
 
 - When investigating a missing raid-leader reminder reported by another player, that player's SavedVariables cannot establish whether the RL saw or dismissed it. Identify the observer and distinguish a reproducible code defect from the unconfirmed cause of the reported kill. Real Isengard Halion logs can contain PARTY_KILL for both forms without UNIT_DIED; use both confirmed death signals for raid-completion EP reminders and deduplicate them.
+
+- Recount stores periodic damage under the spell name plus its localized ` (DoT)` suffix (` (УЗВ)` in ruRU), not the bare GetSpellInfo name. Verify the installed tracker and match only the suffix from Recount's AceLocale; never strip arbitrary parentheses or bypass exact-ID requirements for ambiguous names. Spec tests must include real localized names, periodic suffixes and damage-rank IDs (Shadow Mind Flay damage is 58381), not only synthetic `Spell ID` keys. Confirmed from the user's Shadow rotation screenshot on 2026-10-11.
+
+- The user's hybrid DK tank rotation has repeated Rune Strike, Icy Touch, Plague Strike and Death Coil but no Heart Strike, Frost Strike, Howling Blast or Scourge Strike. Do not reject this as insufficient meter activity just because talent-only signatures are absent. Use the guarded rotation heuristic and map it to existing Blood (250) thresholds, as explicitly chosen on 2026-10-11; do not add a separate Hybrid threshold.
+
+- A profile label alone does not let players edit another guild's settings. Offer an actual selector, preserve the manual choice through roster events and reloads, and verify switching back retains separate edits.
+- Guild settings profiles are keyed only by guild name. The user explicitly excluded realms on 2026-12-06; do not add a realm prefix, suffix, or server selector. Keep character history separate and distinguish guild profiles within an account from cross-account synchronization.
+
+- A request for shared settings across accounts means automatic exchange, not merely matching profile names or manual export/import. The user clarified this on 2026-12-06 and confirmed one WoW window; preserve per-account character data when synchronizing only the settings profiles.

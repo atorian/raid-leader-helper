@@ -770,6 +770,13 @@ describe("RLHelper settings helpers", function()
         end
 
         RLHelper:OnInitialize()
+        local edit = ui.newFrame("EditBox")
+        RLHelper:BindSettingEdit(edit, function(field) RLHelper.db.profile.discordLink = field:GetText() end)
+        edit.scripts.OnEditFocusGained(edit)
+        edit:SetText("https://discord.gg/pending")
+        RLHelper.db.OnDatabaseShutdown()
+        assert.equals("https://discord.gg/pending", RLHelper.db.profile.discordLink)
+        assert.is_nil(RLHelper.pendingSetting)
         local gpAwardButtonsEnabled = RLHelper.db.profile.gpAwardButtonsEnabled
         local gpAwardReasons = RLHelper.db.profile.gpAwardReasons
         local journalV2 = RLHelper.db.profile.journalV2
@@ -787,7 +794,7 @@ describe("RLHelper settings helpers", function()
         assert.is_nil(RLHelper.db.profile.displayOnlyInGroup)
         assert.is_nil(journalV2)
         assert.are.equal(2, journalStore.schemaVersion)
-        assert.is_false(gpAwardButtonsEnabled)
+        assert.is_true(gpAwardButtonsEnabled)
         assert.are.same({
             [100] = "Каспер",
             [200] = "Вомбат",
@@ -954,6 +961,7 @@ describe("RLHelper settings helpers", function()
         assert.is_true(table.concat(texts, " "):find("Текст сообщения отмены пула", 1, true) ~= nil)
         assert.are.same({
             "RL Helper",
+            "Текущий профиль",
             "Тема оформления",
             "Текст сообщения отмены пула",
             "Ссылка Discord",
@@ -975,11 +983,52 @@ describe("RLHelper settings helpers", function()
             "Капибара",
             "1000 GP",
             "Banana",
-            "Перенос настроек аккаунта",
-            "Экспорт: Ctrl+C. Импорт: вставьте строку через Ctrl+V.\nИмпорт заменяет общие настройки всех персонажей аккаунта.\nИстория боёв, результаты DPS и выполненные начисления ЕП не переносятся.",
+            "Перенос настроек профиля",
+            "Экспорт: Ctrl+C. Импорт: вставьте строку через Ctrl+V.\nИмпорт заменяет настройки текущего профиля.\nИстория боёв, результаты DPS и выполненные начисления ЕП не переносятся.",
             "Экспорт",
             "Импорт"
         }, texts)
+    end)
+
+    it("switches editable profiles and restores automatic selection from the dropdown", function()
+        _G.UIParent = ui.newFrame("Frame", "UIParent")
+        _G.CreateFrame = ui.newFrame
+        _G.InterfaceOptions_AddCategory = function() end
+        local db = M:New("RLHelperDB", { profile = { discordLink = "Common" }, char = {} })
+        db.profiles["Guild: Beta"] = { discordLink = "Beta" }
+        db.profiles["Guild: Alpha"] = { discordLink = "Alpha" }
+        RLHelper.db = db
+        local main, apply, oldRefresh = RLHelper.mainFrame, RLHelper.ApplyProfileSettings, RLHelper.refreshOptions
+        local addButton = UIDropDownMenu_AddButton
+        RLHelper.mainFrame = {}
+        RLHelper.ApplyProfileSettings = function(self) self.refreshOptions() end
+        RLHelper:CreateOptionsPanel()
+        local menu = ui.namedFrames.RLHelperProfileDropdown
+        local link = ui.namedFrames.RLHelperDiscordLinkEditBox
+        local function choices()
+            local items = {}
+            _G.UIDropDownMenu_AddButton = function(info) items[info.text] = info end
+            menu.initialize(menu)
+            _G.UIDropDownMenu_AddButton = addButton
+            return items
+        end
+        choices().Beta.func()
+        assert.equals("Beta", link:GetText())
+        link.scripts.OnEditFocusGained(link)
+        link:SetText("Edited")
+        choices().Alpha.func()
+        assert.equals("Alpha", link:GetText())
+        assert.is_true(choices().Alpha.checked)
+        choices().Beta.func()
+        assert.equals("Edited", link:GetText())
+        RLHelper:UpdateGuildProfile("GUILD_ROSTER_UPDATE")
+        assert.equals("Beta", menu.text)
+        choices()["Общий"].func()
+        assert.equals("Common", link:GetText())
+        choices()["Автоматически по гильдии"].func()
+        assert.equals("Авто: Общий", menu.text)
+        assert.is_nil(db.char.manualProfile)
+        RLHelper.mainFrame, RLHelper.ApplyProfileSettings, RLHelper.refreshOptions = main, apply, oldRefresh
     end)
 
     it("creates a scrollable options panel with aligned GP reason rows", function()

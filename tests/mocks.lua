@@ -110,6 +110,9 @@ function M:ClearThreatStates()
     wipe(threatStates)
 end
 
+GetGuildInfo = function() return nil end
+IsInGuild = function() return false end
+
 -- Мокк функции UnitGUID
 UnitGUID = function(unitId)
     return unitGuids[unitId] or "0x0000000000000000"
@@ -305,7 +308,28 @@ end
 
 function M:New(target, defaults)
     if type(target) == "string" and type(defaults) == "table" then
-        return deepCopy(defaults)
+        local db = deepCopy(defaults)
+        db.keys = { profile = "Default" }
+        db.RegisterCallback = function(target, event, method)
+            db[event] = function() target[method](target, event, db) end
+        end
+        db.profiles = { Default = db.profile }
+        function db:GetCurrentProfile() return self.keys.profile end
+        function db:GetProfiles()
+            local names = {}
+            for key in pairs(self.profiles) do names[#names + 1] = key end
+            return names, #names
+        end
+        function db:SetProfile(name)
+            self.keys.profile = name
+            self.profiles[name] = self.profiles[name] or deepCopy(defaults.profile)
+            self.profile = self.profiles[name]
+        end
+        function db:CopyProfile(name)
+            self.profile = deepCopy(self.profiles[name])
+            self.profiles[self.keys.profile] = self.profile
+        end
+        return db
     end
 
     return {}

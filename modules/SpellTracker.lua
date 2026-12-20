@@ -107,6 +107,8 @@ local TRACKED_SPELLS = {
 }
 
 local TRACKED_CAST_SUCCESS_SPELLS = {
+    [13809] = true, -- Ледяная ловушка: только установка
+    [19801] = true, -- Усмиряющий выстрел: независимо от снятия эффекта
     [SNAKE_TRAP] = true, -- Змеиная ловушка
     [1044] = true, -- Длань свободы
     [19752] = true, -- Божественное вмешательство
@@ -294,8 +296,7 @@ function SppellTracker:handleEvent(eventData)
         return
     end
 
-    if eventData.event == "SPELL_CAST_SUCCESS" and TRACKED_CAST_SUCCESS_SPELLS[eventData.spellId] and
-        TRACKED_SPELLS[eventData.spellId] then
+    if eventData.event == "SPELL_CAST_SUCCESS" and TRACKED_CAST_SUCCESS_SPELLS[eventData.spellId] then
         self:logSpell(eventData)
         return
     end

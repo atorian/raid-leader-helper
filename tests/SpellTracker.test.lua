@@ -259,6 +259,33 @@ describe('SpellTracker', function()
             assertRecord(log, { spellId = 2782, sourceName = "Волыно", targetName = "Биполярник", kind = "DISPEL", type = "INFO" })
         end)
 
+        it('shows Frost Trap and Tranquilizing Shot once in All and never in Errors', function()
+            local function cast(subevent, id, name, target)
+                dispatch(SpellTracker, 'COMBAT_LOG_EVENT_UNFILTERED', GetTime(), subevent,
+                    'hunter', 'Охотник', 0x514, target and 'boss' or '0x0000000000000000',
+                    target, target and 0xa48 or 0x80000000, id, name, 1, 33206, 'Подавление боли', 2, 'BUFF')
+            end
+            cast('SPELL_CAST_FAILED', 13809, 'Ледяная ловушка')
+            cast('SPELL_CAST_SUCCESS', 13809, 'Ледяная ловушка')
+            cast('SPELL_CREATE', 13809, 'Ледяная ловушка', 'Ловушка')
+            cast('SPELL_CAST_FAILED', 19801, 'Усмиряющий выстрел')
+            cast('SPELL_CAST_SUCCESS', 19801, 'Усмиряющий выстрел', 'Босс')
+            cast('SPELL_DISPEL', 19801, 'Усмиряющий выстрел', 'Босс')
+            assert.spy(log).was_called(2)
+            for i, id in ipairs({ 13809, 19801 }) do
+                local entry = log.calls[i].vals[1]
+                assert.equals('Охотник', entry.source.name)
+                assert.equals(id, entry.spellId)
+                assert.equals('SPELL_USE', entry.kind)
+                assert.equals('INFO', entry.type)
+                for _, record in ipairs({ entry, RLHelperJournal.Copy(entry) }) do
+                    assert.is_true(RLHelperJournal.Visible(record, 'ALL'))
+                    assert.is_false(RLHelperJournal.Visible(record, 'ERRORS'))
+                end
+            end
+            assert.equals('Босс', log.calls[2].vals[1].target.name)
+        end)
+
         it('ignores non-whitelisted dispels', function()
             dispatch(SpellTracker, Builder:New():FromPlayer("Охотник"):ToEnemy("Леди Смертный Шепот")
                 :Dispel(19801, "Усмиряющий выстрел", 33206, "Подавление боли", 2, "BUFF"):Build())
